@@ -1,0 +1,4 @@
+server/sensor_data.db
+server/server.log
+__pycache__/
+*.pyc

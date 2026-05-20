@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <title>Monitor Ambiental</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background-color: #f0f4f8;
+            padding: 30px;
+            color: #333;
+        }
+
+        h1 {
+            text-align: center;
+            margin-bottom: 20px;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            background-color: white;
+            border-radius: 8px;
+            overflow: hidden;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+        }
+
+        th {
+            background-color: #2c3e50;
+            color: white;
+            padding: 12px 16px;
+            text-align: left;
+        }
+
+        td {
+            padding: 10px 16px;
+            border-bottom: 1px solid #eee;
+        }
+
+        tr:last-child td {
+            border-bottom: none;
+        }
+
+        tr:hover {
+            background-color: #f5f5f5;
+        }
+
+        #alerts-box {
+            margin-bottom: 20px;
+        }
+        .alert {
+            background-color: #e74c3c;
+            color: white;
+            padding: 10px 16px;
+            border-radius: 6px;
+            margin-bottom: 8px;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+    <h1>Monitor Ambiental em Tempo Real</h1>
+    <div id="alerts-box"></div>
+    <table id="readings-table">
+        <thead>
+            <tr>
+                <th>Sensor</th>
+                <th>Tipo</th>
+                <th>Valor</th>
+                <th>Unidade</th>
+                <th>Timestamp</th>
+            </tr>
+        </thead>
+        <tbody id="readings-body">
+            <!-- linhas preenchidas pelo JavaScript -->
+        </tbody>
+    </table>
+
+    <script>
+        async function fetchReadings() {
+            try {
+                const response = await fetch('http://localhost:8080/readings');
+                const readings = await response.json();
+
+                const tbody = document.getElementById('readings-body');
+                tbody.innerHTML = ''; // limpa o conteúdo atual
+
+                readings.forEach(reading => {
+                    const tr = document.createElement('tr');
+                    tr.innerHTML = `
+                        <td>${reading.sensor_id}</td>
+                        <td>${reading.type}</td>
+                        <td>${reading.value}</td>
+                        <td>${reading.unit === 'C' ? '°C' : reading.unit}</td>
+                        <td>${new Date(reading.timestamp).toLocaleString()}</td>
+                    `;
+                    if (reading.type === 'temperature') {
+                        tr.style.borderLeft = '4px solid #e74c3c';
+                    } else {
+                        tr.style.borderLeft = '4px solid #3498db';
+                    }
+                    tbody.appendChild(tr);
+                });
+
+            } catch (error) {
+                console.error('Erro ao buscar leituras:', error);
+            }
+        }
+
+        async function fetchAlerts() {
+            try {
+                const response = await fetch('http://localhost:8080/alerts');
+                const alerts = await response.json();
+                const box = document.getElementById('alerts-box');
+                box.innerHTML = '';
+                alerts.slice(0, 5).forEach(alert => {
+                    const div = document.createElement('div');
+                    div.className = 'alert';
+                    div.textContent = `⚠ ${alert.message} — ${alert.sensor_id} em ${new Date(alert.timestamp).toLocaleString()}`;
+                    box.appendChild(div);
+                });
+            } catch (error) {
+                console.error('Erro ao buscar alertas:', error);
+            }
+        }
+
+        fetchReadings();
+        setInterval(fetchReadings, 5000);
+        fetchAlerts();
+        setInterval(fetchAlerts, 5000);
+    </script>
+</body>
+</html>
