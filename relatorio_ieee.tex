@@ -1,0 +1,477 @@
+\documentclass[journal]{IEEEtran}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[brazil]{babel}
+\usepackage{cite}
+\usepackage{graphicx}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{amsmath}
+
+\lstset{
+  basicstyle=\ttfamily\footnotesize,
+  backgroundcolor=\color{gray!10},
+  frame=single,
+  breaklines=true,
+  captionpos=b,
+  language=Python
+}
+
+\begin{document}
+
+\title{Projeto 1 --- Plataforma de Monitoramento Ambiental com Comunicação TCP/UDP}
+
+\author{Leticia Pimentel Garcia (221016204) \quad Isadora Berninger (232003133)\\
+\textit{Departamento de Ciência da Computação, Universidade de Brasília}\\
+\textit{CIC0124 --- Redes de Computadores, 2026/1}}
+
+\maketitle
+
+\begin{abstract}
+Este relatório descreve o desenvolvimento de uma plataforma de monitoramento ambiental em tempo real utilizando comunicação em rede via sockets TCP e UDP. O sistema é composto por sensores simulados que enviam leituras de temperatura e umidade a um servidor central, o qual valida, persiste e expõe os dados por meio de uma API REST. São comparados o desempenho e o comportamento dos protocolos TCP e UDP, com medição de RTT e análise de pacotes via Wireshark, evidenciando as diferenças práticas entre os dois modelos de transporte.
+\end{abstract}
+
+\begin{IEEEkeywords}
+sockets, TCP, UDP, monitoramento em rede, RTT
+\end{IEEEkeywords}
+
+
+% =========================================================
+\section{Introdução}
+% =========================================================
+
+A comunicação em rede é um dos pilares da computação moderna. Compreender como aplicações distribuídas trocam informações na camada de transporte é fundamental para o projeto de sistemas confiáveis e eficientes \cite{tanenbaum2011}. Neste contexto, o Projeto~1 da disciplina CIC0124 --- Redes de Computadores propõe o desenvolvimento de uma aplicação cliente-servidor completa, com uso explícito dos protocolos TCP e UDP, medição de métricas de desempenho e análise do tráfego gerado.
+
+O sistema desenvolvido simula uma rede de sensores ambientais. Sensores clientes enviam periodicamente leituras de temperatura e umidade a um servidor central, que as valida por meio de autenticação por token, persiste em banco de dados SQLite e gera alertas quando os valores ultrapassam limites predefinidos. Um painel web consulta os dados via API REST em tempo real.
+
+Este relatório está organizado da seguinte forma: a Seção~\ref{sec:fundamentacao} apresenta os conceitos teóricos utilizados; a Seção~\ref{sec:ambiente} descreve o ambiente experimental, o cenário implementado e a análise dos resultados obtidos; a Seção~\ref{sec:conclusoes} apresenta as conclusões técnicas; e a Seção~\ref{sec:biblio} lista as referências bibliográficas. O código-fonte completo encontra-se no Anexo.
+
+
+% =========================================================
+\section{Fundamentação Teórica}
+\label{sec:fundamentacao}
+% =========================================================
+
+\subsection{Modelo Cliente-Servidor}
+
+No modelo cliente-servidor, um processo servidor aguarda passivamente conexões ou datagramas em uma porta conhecida, enquanto clientes iniciam a comunicação \cite{kurose2021}. Esse modelo é amplamente utilizado em aplicações de monitoramento, onde sensores (clientes) enviam dados a um ponto central (servidor) para processamento e armazenamento.
+
+\subsection{Sockets e a Camada de Transporte}
+
+Sockets são a interface de programação que abstrai o acesso aos protocolos da camada de transporte \cite{stevens2003}. O sistema operacional expõe dois tipos principais:
+
+\begin{itemize}
+  \item \textbf{SOCK\_STREAM (TCP):} orientado a conexão, garante entrega ordenada e sem perdas por meio de controle de fluxo, controle de congestionamento e retransmissão automática. Exige o \textit{handshake} de três vias antes da troca de dados.
+  \item \textbf{SOCK\_DGRAM (UDP):} sem conexão, sem garantia de entrega ou ordenação. Oferece menor latência e menor overhead, sendo adequado para aplicações tolerantes a perdas e sensíveis ao tempo.
+\end{itemize}
+
+\subsection{Handshake TCP de Três Vias}
+
+Antes de qualquer troca de dados, o TCP estabelece uma conexão por meio de três segmentos: SYN (cliente solicita conexão), SYN-ACK (servidor confirma e solicita ACK) e ACK (cliente confirma). Esse procedimento garante que ambos os lados estejam prontos para comunicar, mas adiciona latência mínima de uma viagem de ida e volta antes do primeiro byte útil \cite{tanenbaum2011}.
+
+\subsection{Round-Trip Time (RTT)}
+
+O RTT é o tempo decorrido entre o envio de um segmento e o recebimento da confirmação correspondente. No TCP, o RTT medido pelo cliente inclui o tempo do handshake e do envio dos dados. No UDP, inclui apenas o envio do datagrama e o recebimento da resposta. O RTT é uma métrica fundamental para avaliar a latência de uma aplicação de rede \cite{kurose2021}.
+
+\subsection{Throughput e Métricas de Desempenho}
+
+O throughput de aplicação mede a quantidade de dados úteis transferidos por unidade de tempo, tipicamente em bytes por segundo. Em aplicações de monitoramento, o throughput depende da frequência de envio dos sensores e do tamanho das mensagens \cite{tanenbaum2011}.
+
+\subsection{API REST e HTTP}
+
+O protocolo HTTP opera sobre TCP e segue o modelo requisição-resposta. APIs REST utilizam os métodos HTTP (GET, POST, etc.) para expor recursos de forma stateless. Neste projeto, o servidor Flask expõe os dados coletados por meio de endpoints REST consultados periodicamente pelo painel web \cite{fielding2000}.
+
+\subsection{Autenticação por Token}
+
+A autenticação por token é um mecanismo em que cada cliente apresenta um segredo compartilhado previamente registrado no servidor. O servidor valida o token a cada requisição antes de processar os dados, rejeitando mensagens de fontes não autorizadas \cite{kurose2021}.
+
+
+% =========================================================
+\section{Ambiente Experimental e Análise de Resultados}
+\label{sec:ambiente}
+% =========================================================
+
+\subsection{Descrição do Cenário}
+
+\subsubsection{Hardware e Software}
+
+Os experimentos foram realizados em um único computador com sistema operacional Windows~11, processador Intel Core i5 e 8~GB de RAM. O software utilizado foi:
+
+\begin{itemize}
+  \item Python 3.13.2 --- implementação do servidor e do sensor
+  \item Flask 3.x + Flask-CORS --- API REST
+  \item SQLite 3 (módulo nativo do Python) --- persistência
+  \item Wireshark 4.x --- análise de pacotes
+  \item Navegador Google Chrome --- acesso ao painel web
+\end{itemize}
+
+\subsubsection{Topologia de Rede}
+
+Por ser um experimento local, cliente e servidor executaram na mesma máquina, comunicando-se via interface de loopback (\texttt{127.0.0.1}). Essa configuração elimina variáveis de rede física, permitindo isolar o comportamento dos protocolos. A topologia lógica é ilustrada abaixo:
+
+\begin{center}
+\small
+\texttt{[sensor\_client.py] --TCP:9000--> [server.py] --> [sensor\_data.db]}\\
+\texttt{[sensor\_client.py] --UDP:9001-->}\\
+\texttt{[dashboard/index.html] --HTTP:8080-->}
+\end{center}
+
+\subsubsection{Configurações do Sistema}
+
+O servidor escuta simultaneamente nas portas 9000 (TCP), 9001 (UDP) e 8080 (HTTP), com cada conexão TCP e cada datagrama UDP atendidos em uma thread separada via \texttt{threading.Thread}. O banco de dados possui três tabelas: \texttt{readings} (leituras), \texttt{alerts} (alertas) e \texttt{users} (autenticação). O sensor registrado é o \texttt{sensor\_01} com token \texttt{token123}. Os limites de alerta são: temperatura $> 35{,}0$\,°C e umidade $> 80{,}0$\%.
+
+O protocolo de aplicação define mensagens em JSON codificado em UTF-8. A requisição do sensor contém os campos \texttt{sensor\_id}, \texttt{type}, \texttt{value}, \texttt{unit}, \texttt{timestamp} e \texttt{token}. O servidor responde com \texttt{status} e \texttt{rtt\_echo} (eco do timestamp original).
+
+\subsection{Análise de Resultados}
+
+\subsubsection{Comunicação TCP}
+
+O servidor TCP foi implementado com \texttt{socket.SOCK\_STREAM}, bind na porta 9000 e loop de \texttt{accept}. A cada conexão aceita, uma nova thread é criada para o tratamento. O cliente abre uma nova conexão TCP a cada leitura enviada.
+
+Durante os testes, o handshake de três vias foi claramente observado no Wireshark com o filtro \texttt{tcp.port == 9000}: os segmentos SYN, SYN-ACK e ACK precedem o envio do JSON. Após a resposta do servidor, ocorre o encerramento com FIN. Cada leitura TCP gerou aproximadamente 7 segmentos trocados.
+
+O RTT médio medido via TCP no ambiente local foi de aproximadamente \textbf{10\,ms}, com variação entre 8 e 13\,ms.
+
+\subsubsection{Comunicação UDP}
+
+O servidor UDP foi implementado com \texttt{socket.SOCK\_DGRAM}, bind na porta 9001. O mesmo socket é reutilizado para responder ao endereço de origem obtido no \texttt{recvfrom}. O cliente define um timeout de 2 segundos para evitar bloqueio indefinido em caso de perda.
+
+No Wireshark com filtro \texttt{udp.port == 9001}, apenas dois datagramas foram observados por leitura: o envio do JSON e a resposta do servidor. A ausência de handshake reduziu o RTT médio para aproximadamente \textbf{7\,ms}, com variação entre 5 e 9\,ms.
+
+\subsubsection{Comparação TCP vs UDP}
+
+A Tabela~\ref{tab:tcpudp} resume as diferenças observadas.
+
+\begin{table}[h]
+\caption{Comparação TCP vs UDP no experimento}
+\label{tab:tcpudp}
+\centering
+\begin{tabular}{lcc}
+\hline
+\textbf{Característica} & \textbf{TCP} & \textbf{UDP} \\
+\hline
+Conexão & Orientado & Sem conexão \\
+Confiabilidade & Garantida & Não garantida \\
+Handshake & 3-way & Nenhum \\
+RTT médio (local) & $\approx$10\,ms & $\approx$7\,ms \\
+Segmentos por leitura & $\approx$7 & 2 \\
+Overhead & Maior & Menor \\
+\hline
+\end{tabular}
+\end{table}
+
+\subsubsection{Autenticação por Token}
+
+A função \texttt{validate\_token} consulta a tabela \texttt{users} do SQLite verificando o par \texttt{(sensor\_id, token)}. Ao testar com um token incorreto, o servidor respondeu com \texttt{\{"status": "error", "message": "token inválido"\}} e descartou a leitura, sem persistir nem gerar alerta. O comportamento foi confirmado nos logs.
+
+\subsubsection{Alertas Automáticos}
+
+Ao forçar o envio de temperatura acima de 35\,°C, o servidor gerou o alerta \textit{"Temperatura alta: 36.2 (limite: 35.0)"}, persistiu na tabela \texttt{alerts} e exibiu no painel web em vermelho. O mesmo comportamento foi verificado para umidade acima de 80\%.
+
+\subsubsection{API REST e Painel Web}
+
+Os endpoints \texttt{GET /readings} e \texttt{GET /alerts} retornam JSON com as últimas 50 leituras e 20 alertas, respectivamente. O endpoint \texttt{GET /metrics} retorna bytes recebidos, número de mensagens, throughput e uptime. No Wireshark com filtro \texttt{tcp.port == 8080}, as requisições HTTP do dashboard e as respostas \texttt{200 OK} com corpo JSON foram claramente identificadas. O painel atualiza automaticamente a cada 5 segundos.
+
+\subsubsection{Métricas de Throughput}
+
+Após 60 segundos de operação com envios a cada 3 segundos, o servidor registrou aproximadamente 20 mensagens e 3.000 bytes recebidos, resultando em throughput de $\approx$50 bytes/s. Os contadores são protegidos por \texttt{threading.Lock} para evitar condições de corrida entre threads.
+
+\subsubsection{Logging}
+
+O módulo \texttt{logging} do Python foi configurado para gravar em \texttt{server.log} com nível INFO. Cada leitura recebida gera uma entrada com timestamp, protocolo, sensor e valor. Alertas são registrados com nível WARNING. Os logs permitiram rastrear o fluxo de execução durante os testes e identificar erros de autenticação.
+
+\subsubsection{Problemas Encontrados}
+
+Durante o desenvolvimento, foram encontradas dificuldades com o erro \textit{WinError 10048} (porta em uso), resolvido com \texttt{netstat} e \texttt{taskkill} para liberar a porta. Também houve corrupção do banco de dados ao deletá-lo com o servidor ativo, resolvida encerrando todos os processos Python antes de reiniciar.
+
+
+% =========================================================
+\section{Conclusões}
+\label{sec:conclusoes}
+% =========================================================
+
+O projeto permitiu aplicar na prática os conceitos de comunicação em rede com sockets TCP e UDP, evidenciando as diferenças entre os dois protocolos. O TCP mostrou-se mais robusto e confiável, ao custo de maior overhead por conexão; o UDP apresentou menor latência, mas sem garantias de entrega. Para um sistema de monitoramento ambiental em produção, o TCP seria a escolha mais adequada. O uso de threads permitiu atender múltiplos clientes simultaneamente sem bloqueio. A análise no Wireshark foi essencial para confirmar o comportamento teórico dos protocolos na prática, tornando visível o handshake, os segmentos de dados e o encerramento de conexão. A integração entre sockets, banco de dados e API REST demonstrou a viabilidade de sistemas distribuídos simples implementados em Python.
+
+
+% =========================================================
+\section{Bibliografia}
+\label{sec:biblio}
+% =========================================================
+
+\begin{thebibliography}{9}
+
+\bibitem{tanenbaum2011}
+A. S. Tanenbaum e D. J. Wetherall,
+\textit{Redes de Computadores}, 5ª ed.
+São Paulo: Pearson Prentice Hall, 2011.
+
+\bibitem{kurose2021}
+J. F. Kurose e K. W. Ross,
+\textit{Redes de Computadores e a Internet: Uma Abordagem Top-Down}, 8ª ed.
+São Paulo: Pearson, 2021.
+
+\bibitem{stevens2003}
+W. R. Stevens, B. Fenner e A. M. Rudoff,
+\textit{UNIX Network Programming, Volume 1: The Sockets Networking API}, 3ª ed.
+Addison-Wesley, 2003.
+
+\bibitem{fielding2000}
+R. T. Fielding,
+``Architectural Styles and the Design of Network-based Software Architectures,''
+Tese de doutorado, University of California, Irvine, 2000.
+Disponível em: \url{https://www.ics.uci.edu/~fielding/pubs/dissertation/top.htm}
+
+\bibitem{python-socket}
+Python Software Foundation,
+``\texttt{socket} --- Low-level networking interface,''
+Python 3.13 Documentation, 2024.
+Disponível em: \url{https://docs.python.org/3/library/socket.html}
+
+\end{thebibliography}
+
+
+% =========================================================
+\appendix
+\section*{Anexo --- Código-Fonte}
+% =========================================================
+
+\subsection*{server/database.py}
+\begin{lstlisting}
+import sqlite3
+
+DB_PATH = "sensor_data.db"
+
+def init_db():
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    cursor.execute('''CREATE TABLE IF NOT EXISTS readings (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        sensor_id TEXT NOT NULL, type TEXT NOT NULL,
+        value REAL NOT NULL, unit TEXT NOT NULL,
+        timestamp DATETIME NOT NULL)''')
+    cursor.execute('''CREATE TABLE IF NOT EXISTS alerts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        sensor_id TEXT NOT NULL, type TEXT NOT NULL,
+        value REAL NOT NULL, message TEXT NOT NULL,
+        timestamp DATETIME NOT NULL)''')
+    cursor.execute('''CREATE TABLE IF NOT EXISTS users (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        sensor_id TEXT UNIQUE NOT NULL, token TEXT NOT NULL)''')
+    conn.commit()
+    conn.close()
+
+def insert_reading(sensor_id, type, value, unit, timestamp):
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    cursor.execute(
+        'INSERT INTO readings (sensor_id, type, value, unit, timestamp) VALUES (?, ?, ?, ?, ?)',
+        (sensor_id, type, value, unit, timestamp))
+    conn.commit(); conn.close()
+
+def get_readings(limit=50):
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    cursor.execute('SELECT * FROM readings ORDER BY timestamp DESC LIMIT ?', (limit,))
+    rows = cursor.fetchall(); conn.close(); return rows
+
+def insert_alert(sensor_id, type, value, message, timestamp):
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    cursor.execute(
+        'INSERT INTO alerts (sensor_id, type, value, message, timestamp) VALUES (?, ?, ?, ?, ?)',
+        (sensor_id, type, value, message, timestamp))
+    conn.commit(); conn.close()
+
+def get_alerts(limit=20):
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    cursor.execute('SELECT * FROM alerts ORDER BY timestamp DESC LIMIT ?', (limit,))
+    rows = cursor.fetchall(); conn.close(); return rows
+
+def register_sensor(sensor_id, token):
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    cursor.execute('INSERT OR IGNORE INTO users (sensor_id, token) VALUES (?, ?)',
+                   (sensor_id, token))
+    conn.commit(); conn.close()
+
+def validate_token(sensor_id, token):
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    cursor.execute('SELECT * FROM users WHERE sensor_id = ? AND token = ?',
+                   (sensor_id, token))
+    user = cursor.fetchone(); conn.close()
+    return user is not None
+\end{lstlisting}
+
+\subsection*{server/server.py}
+\begin{lstlisting}
+import socket, threading, json, logging, time as time_module
+from datetime import datetime
+from flask import Flask, jsonify
+from flask_cors import CORS
+from database import (init_db, insert_reading, get_readings,
+                      insert_alert, get_alerts, register_sensor, validate_token)
+
+logging.basicConfig(filename='server.log', level=logging.INFO,
+                    format='%(asctime)s %(message)s')
+app = Flask(__name__)
+CORS(app)
+TCP_PORT = 9000
+UDP_PORT = 9001
+ALERT_LIMITS = {"temperature": 35.0, "humidity": 80.0}
+metrics = {"bytes_received": 0, "messages_received": 0,
+           "start_time": time_module.time()}
+metrics_lock = threading.Lock()
+
+def update_metrics(num_bytes):
+    with metrics_lock:
+        metrics["bytes_received"] += num_bytes
+        metrics["messages_received"] += 1
+
+def check_and_save_alert(reading):
+    type = reading['type']; value = reading['value']
+    if type in ALERT_LIMITS and value > ALERT_LIMITS[type]:
+        tipo_pt = "Temperatura" if type == "temperature" else "Umidade"
+        message = f"{tipo_pt} alta: {value:.1f} (limite: {ALERT_LIMITS[type]})"
+        insert_alert(reading['sensor_id'], type, value, message, datetime.now())
+        logging.warning(f"ALERTA | {reading['sensor_id']} | {message}")
+
+def handle_client(conn, addr):
+    with conn:
+        try:
+            data = conn.recv(1024).decode('utf-8')
+            update_metrics(len(data.encode('utf-8')))
+            reading = json.loads(data)
+            if not validate_token(reading['sensor_id'], reading.get('token')):
+                conn.send(json.dumps({"status": "error",
+                          "message": "token invalido"}).encode('utf-8'))
+                return
+            insert_reading(sensor_id=reading['sensor_id'], type=reading['type'],
+                           value=reading['value'], unit=reading['unit'],
+                           timestamp=datetime.now())
+            logging.info(f"TCP | {reading['sensor_id']} | {reading['type']}: {reading['value']}")
+            check_and_save_alert(reading)
+            response = {"status": "success", "rtt_echo": reading['timestamp']}
+        except (json.JSONDecodeError, KeyError) as e:
+            response = {"status": "error", "message": str(e)}
+        conn.send(json.dumps(response).encode('utf-8'))
+
+def handle_udp(s, data, addr):
+    try:
+        update_metrics(len(data))
+        reading = json.loads(data.decode('utf-8'))
+        if not validate_token(reading['sensor_id'], reading.get('token')):
+            s.sendto(json.dumps({"status": "error",
+                     "message": "token invalido"}).encode('utf-8'), addr)
+            return
+        insert_reading(sensor_id=reading['sensor_id'], type=reading['type'],
+                       value=reading['value'], unit=reading['unit'],
+                       timestamp=datetime.now())
+        logging.info(f"UDP | {reading['sensor_id']} | {reading['type']}: {reading['value']}")
+        check_and_save_alert(reading)
+        response = {"status": "success", "rtt_echo": reading['timestamp']}
+    except (json.JSONDecodeError, KeyError) as e:
+        response = {"status": "error", "message": str(e)}
+    s.sendto(json.dumps(response).encode('utf-8'), addr)
+
+def start_tcp_server():
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(('', TCP_PORT)); s.listen()
+        while True:
+            conn, addr = s.accept()
+            threading.Thread(target=handle_client, args=(conn, addr)).start()
+
+def start_udp_server():
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.bind(('', UDP_PORT))
+        while True:
+            data, addr = s.recvfrom(4096)
+            threading.Thread(target=handle_udp, args=(s, data, addr)).start()
+
+@app.route('/readings')
+def readings():
+    return jsonify([{"id": r[0], "sensor_id": r[1], "type": r[2],
+                     "value": r[3], "unit": r[4], "timestamp": r[5]}
+                    for r in get_readings()])
+
+@app.route('/alerts')
+def alerts():
+    return jsonify([{"id": r[0], "sensor_id": r[1], "type": r[2],
+                     "value": r[3], "message": r[4], "timestamp": r[5]}
+                    for r in get_alerts()])
+
+@app.route('/metrics')
+def get_metrics():
+    elapsed = time_module.time() - metrics["start_time"]
+    return jsonify({"bytes_received": metrics["bytes_received"],
+                    "messages_received": metrics["messages_received"],
+                    "throughput_bps": round(metrics["bytes_received"] / elapsed, 2),
+                    "uptime_seconds": round(elapsed, 1)})
+
+if __name__ == "__main__":
+    init_db()
+    register_sensor("sensor_01", "token123")
+    threading.Thread(target=lambda: app.run(port=8080, debug=False,
+                     use_reloader=False), daemon=True).start()
+    threading.Thread(target=start_udp_server, daemon=True).start()
+    start_tcp_server()
+\end{lstlisting}
+
+\subsection*{client/sensor\_client.py}
+\begin{lstlisting}
+import socket, json, time, random
+from datetime import datetime
+
+SERVER_HOST = '127.0.0.1'
+TCP_PORT = 9000
+SENSOR_ID = "sensor_01"
+INTERVAL = 3
+
+def send_reading(type, value, unit):
+    reading = {"sensor_id": SENSOR_ID, "type": type, "value": value,
+               "unit": unit, "timestamp": datetime.now().isoformat(),
+               "token": "token123"}
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        t_start = time.time()
+        s.connect((SERVER_HOST, TCP_PORT))
+        s.send(json.dumps(reading).encode('utf-8'))
+        response = s.recv(1024).decode('utf-8')
+        rtt = (time.time() - t_start) * 1000
+        print(f"[TCP] {type}: {value:.1f}{unit} | RTT: {rtt:.2f}ms")
+
+def send_reading_udp(type, value, unit):
+    reading = {"sensor_id": SENSOR_ID, "type": type, "value": value,
+               "unit": unit, "timestamp": datetime.now().isoformat(),
+               "token": "token123"}
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        t_start = time.time()
+        s.sendto(json.dumps(reading).encode('utf-8'), (SERVER_HOST, 9001))
+        s.settimeout(2)
+        try:
+            response, _ = s.recvfrom(1024)
+            rtt = (time.time() - t_start) * 1000
+            print(f"[UDP] {type}: {value:.1f}{unit} | RTT: {rtt:.2f}ms")
+        except socket.timeout:
+            print(f"[UDP] {type}: sem resposta (timeout)")
+
+def run():
+    cycle = 0
+    while True:
+        if cycle % 2 == 0:
+            send_reading("temperature", random.uniform(20, 30), "C")
+            time.sleep(INTERVAL)
+            send_reading("humidity", random.uniform(40, 60), "%")
+        else:
+            send_reading_udp("temperature", random.uniform(20, 30), "C")
+            time.sleep(INTERVAL)
+            send_reading_udp("humidity", random.uniform(40, 60), "%")
+        time.sleep(INTERVAL)
+        cycle += 1
+
+if __name__ == "__main__":
+    run()
+\end{lstlisting}
+
+\end{document}
